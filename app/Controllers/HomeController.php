@@ -5,6 +5,7 @@ namespace App\Controllers;
 
 use App\Config\Database;
 use App\Models\Asset;
+use App\Services\AssetValidator;
 use PDOException;
 
 class HomeController extends BaseController
@@ -16,7 +17,7 @@ class HomeController extends BaseController
                 'code' => 'M1',
                 'titre' => 'Référencement',
                 'description' => 'Enregistrement initial des équipements, caractéristiques techniques, valeur d’achat et génération du code d’inventaire.',
-                'route' => 'assets',
+                'route' => 'form',
             ],
             [
                 'code' => 'M2',
@@ -87,6 +88,105 @@ class HomeController extends BaseController
             'pageTitle' => 'Inventaire du Parc Matériel',
             'dbConnected' => $dbConnected,
             'assets' => $assets,
+        ]);
+    }
+
+    public function view(): void
+    {
+        $this->renderFiche([], '', isset($_GET['archived']));
+    }
+
+    public function archive(): void
+    {
+        if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'POST') {
+            $this->redirect('index.php?route=assets');
+        }
+
+        $id = $this->assetId();
+        $check = AssetValidator::validateMotif($_POST['motif_rebut'] ?? '');
+        $errors = [];
+
+        if ($check['error'] !== null) {
+            $errors['motif_rebut'] = $check['error'];
+        } else {
+            try {
+                if ((new Asset())->archive($id, $check['motif'])) {
+                    $this->redirect('index.php?route=asset&id=' . $id . '&archived=1');
+                }
+                $errors['global'] = 'Mise au rebut impossible : le matériel est introuvable, déjà au rebut ou actuellement attribué.';
+            } catch (PDOException $e) {
+                error_log('[AssetFlow] ' . $e->getMessage());
+                $errors['global'] = 'Mise au rebut impossible : base de données indisponible.';
+            }
+        }
+
+        $this->renderFiche($errors, $check['motif'], false);
+    }
+
+    private function assetId(): int
+    {
+        return (int) filter_var($_GET['id'] ?? 0, FILTER_VALIDATE_INT, ['options' => ['default' => 0, 'min_range' => 1]]);
+    }
+
+    private function renderFiche(array $errors, string $motif, bool $archived): void
+    {
+        $asset = null;
+
+        try {
+            $id = $this->assetId();
+            $asset = $id > 0 ? (new Asset())->findById($id) : null;
+        } catch (PDOException $e) {
+            error_log('[AssetFlow] ' . $e->getMessage());
+            $errors['global'] = 'Base de données indisponible.';
+        }
+
+        if ($asset === null && !isset($errors['global'])) {
+            http_response_code(404);
+        }
+
+        $this->render('assets/show', [
+            'pageTitle' => 'Fiche matériel',
+            'asset' => $asset,
+            'errors' => $errors,
+            'motif' => $motif,
+            'archived' => $archived,
+        ]);
+    }
+
+    public function form(): void
+    {
+        $errors = [];
+        $old = [];
+        $created = isset($_GET['created']);
+
+        if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
+            $old = $_POST;
+
+            try {
+                $assetModel = null;
+                $codeExists = static function (string $code) use (&$assetModel): bool {
+                    $assetModel ??= new Asset();
+                    return $assetModel->codeExists($code);
+                };
+                $result = AssetValidator::validate($_POST, $codeExists);
+                $errors = $result['errors'];
+
+                if ($errors === []) {
+                    $assetModel->create($result['data']);
+                    $this->redirect('index.php?route=form&created=1');
+                }
+            } catch (PDOException $e) {
+                error_log('[AssetFlow] ' . $e->getMessage());
+                $errors['global'] = 'Enregistrement impossible : base de données indisponible.';
+            }
+        }
+
+        $this->render('form/index', [
+            'pageTitle' => 'Enregistrer un matériel',
+            'errors' => $errors,
+            'old' => $old,
+            'created' => $created,
+            'types' => AssetValidator::TYPES,
         ]);
     }
 }

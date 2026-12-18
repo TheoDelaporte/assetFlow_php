@@ -50,6 +50,23 @@ try {
             $controller->assets();
             break;
 
+        case 'form':
+        case 'formulaire':
+            $controller = new \App\Controllers\HomeController();
+            $controller->form();
+            break;
+
+        case 'asset':
+        case 'fiche':
+            $controller = new \App\Controllers\HomeController();
+            $controller->view();
+            break;
+
+        case 'archive':
+            $controller = new \App\Controllers\HomeController();
+            $controller->archive();
+            break;
+
         default:
             http_response_code(404);
             $pageTitle = 'Page non trouvée (404)';
